@@ -1,5 +1,6 @@
 """Passive global execution monitor. No workflow nodes or extra listening port."""
 import functools
+import inspect
 import logging
 import os
 import sys
@@ -21,14 +22,20 @@ _server = PromptServer.instance
 if not hasattr(_server, '_comfy_kicker_ledger'):
     _ledger = Ledger()
     _original = PromptExecutor.add_message
+    # ComfyUI 0.48 prepended a PromptRun argument: add_message(self, run, event,
+    # data, broadcast). Bind through the original signature so the wrapper matches
+    # either layout; if binding ever fails, observation is skipped and the
+    # original call proceeds untouched.
+    _original_signature = inspect.signature(_original)
 
     @functools.wraps(_original)
-    def _add_message(executor, event, data, broadcast):
+    def _add_message(*args, **kwargs):
         try:
-            _ledger.observe(event, data)
+            bound = _original_signature.bind(*args, **kwargs)
+            _ledger.observe(bound.arguments.get('event'), bound.arguments.get('data'))
         except Exception:
             _log.exception('Comfy Kicker monitoring failed; execution continues')
-        return _original(executor, event, data, broadcast)
+        return _original(*args, **kwargs)
 
     PromptExecutor.add_message = _add_message
     _server._comfy_kicker_ledger = _ledger
