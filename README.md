@@ -16,9 +16,14 @@ interrupt execution.
   active runs with elapsed time, completed runs (up to 9999, kept newest) with output
   file names and paths, finished-batch count, queue and pending counts. `since`
   returns only newer changes; a changed `session` id signals a server restart.
+  Since 1.1 the snapshot also carries, per run: `error` (node id/type and a 400-char
+  exception summary for failed/interrupted runs), `cached` (cached-node count),
+  `nodes_done`/`nodes_total` (graph progress), `file_sizes` and `file_urls`
+  (ComfyUI `/view` URLs for files under the output directory). All are additive;
+  older clients ignore them.
 - `POST /comfy-kicker/clear-queue` — drops the pending queue (currently running jobs
-  are kept) and returns `{"removed": N}`; responds 501 if the queue implementation
-  does not support counted clearing.
+  are kept) and returns `{"removed": N, "prompt_ids": [...]}` (ids capped at 50);
+  responds 501 if the queue implementation does not support counted clearing.
 - `POST /comfy-kicker/output-folders` with `{"directories": [...]}` — optional
   event-based folder tracking (watchdog) for save nodes that report no filename
   descriptors; files closed/renamed into those folders are attributed to the matching

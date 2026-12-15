@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-magik-comfy-kicker-monitor"
-version = "1.0.0"
+version = "1.1.0"
 description = 'Magik Comfy Kicker Monitor'
 authors = [{name = "IA-gyz"}]
 license = {text = "MIT"}

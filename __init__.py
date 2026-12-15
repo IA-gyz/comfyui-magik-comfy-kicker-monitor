@@ -20,7 +20,22 @@ _server = PromptServer.instance
 # Observe before session routing, preserving ComfyUI's original event delivery.
 # Idempotent even when the package is loaded again.
 if not hasattr(_server, '_comfy_kicker_ledger'):
-    _ledger = Ledger()
+    def _view_url(name, path):
+        """ComfyUI /view URL for a saved file that lives under the output directory."""
+        import folder_paths
+        from urllib.parse import quote
+        relative = Path(name)
+        if path:
+            candidate = Path(path)
+            if candidate.is_absolute():
+                relative = candidate.resolve().relative_to(
+                    Path(folder_paths.get_output_directory()).resolve())  # raises outside the output dir
+        parts = relative.parts
+        if not parts:
+            return None
+        return f"/view?filename={quote(parts[-1])}&subfolder={quote('/'.join(parts[:-1]))}&type=output"
+
+    _ledger = Ledger(url_for=_view_url)
     _original = PromptExecutor.add_message
     # ComfyUI 0.48 prepended a PromptRun argument: add_message(self, run, event,
     # data, broadcast). Bind through the original signature so the wrapper matches
@@ -103,15 +118,31 @@ if not hasattr(_server, '_comfy_kicker_ledger'):
             for path in paths:
                 file = Path(path)
                 if file.is_file() and not file.resolve().is_relative_to(temp):
-                    _ledger.add_outputs(str(pid), {'filename': file.name, 'filepath': str(file.absolute()), 'type': 'output'})
+                    descriptor = {'filename': file.name, 'filepath': str(file.absolute()), 'type': 'output'}
+                    try:
+                        descriptor['size'] = file.stat().st_size
+                    except OSError:
+                        pass
+                    _ledger.add_outputs(str(pid), descriptor)
         except Exception:
             _log.exception('Comfy Kicker output collection failed; execution continues')
+
+    def _count_graph_nodes(prompt):
+        """Node count of a prompt graph, for per-run progress; None when unusable."""
+        try:
+            return sum(1 for value in prompt.values()
+                       if isinstance(value, dict) and 'class_type' in value) or None
+        except Exception:
+            return None
 
     _original_execute = PromptExecutor.execute
 
     @functools.wraps(_original_execute)
     def _execute(executor, *args, **kwargs):
         pid = kwargs.get('prompt_id', args[1] if len(args) > 1 else None)
+        prompt = kwargs.get('prompt', args[0] if args else None)
+        if pid is not None and isinstance(prompt, dict):
+            _ledger.set_nodes_total(str(pid), _count_graph_nodes(prompt))
         paths = set()
         token = _writes.set(paths)
         try:
@@ -128,6 +159,9 @@ if not hasattr(_server, '_comfy_kicker_ledger'):
         @functools.wraps(_original_async)
         async def _execute_async(executor, *args, **kwargs):
             pid = kwargs.get('prompt_id', args[1] if len(args) > 1 else None)
+            prompt = kwargs.get('prompt', args[0] if args else None)
+            if pid is not None and isinstance(prompt, dict):
+                _ledger.set_nodes_total(str(pid), _count_graph_nodes(prompt))
             paths = _writes.get()
             paths = paths if paths is not None else set()
             token = _writes.set(paths)
@@ -148,7 +182,12 @@ if not hasattr(_server, '_comfy_kicker_ledger'):
             return web.json_response({'error': 'Queue implementation does not support counted clearing'}, status=501)
         with queue.mutex:
             removed = len(queue.queue)
+            items = list(queue.queue)
             queue.queue = []
+        # Queue items are heap tuples whose element 1 is the prompt id
+        # (PromptQueue.task_done keys its history with prompt[1]).
+        prompt_ids = [item[1] for item in items
+                      if isinstance(item, tuple) and len(item) > 1 and isinstance(item[1], str)][:50]
         warning = None
         try:
             notify = getattr(_server, 'queue_updated', None)
@@ -161,7 +200,7 @@ if not hasattr(_server, '_comfy_kicker_ledger'):
         except Exception:
             _log.exception('Queue cleared, but queue-status notification failed')
             warning = 'Queue cleared; queue-status notification failed. Monitoring will refresh on the next poll.'
-        return web.json_response({'removed': removed, 'warning': warning})
+        return web.json_response({'removed': removed, 'prompt_ids': prompt_ids, 'warning': warning})
 
     @_server.routes.post('/comfy-kicker/output-folders')
     async def output_folders(request):

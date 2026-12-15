@@ -145,6 +145,18 @@ class AddMessageCompatTests(unittest.TestCase):
         entry = next(e for e in snapshot['entries'] if e['prompt_id'] == 'prompt-kw')
         self.assertEqual(entry['outcome'], 'error')
 
+    def test_execute_reports_graph_node_total(self):
+        # The execute wrappers count class_type entries in the prompt graph and
+        # hand the total to the ledger before execution_start creates the record.
+        module, PromptExecutor, server = self._load('v048total', '0.48')
+        executor = PromptExecutor()
+        asyncio.run(executor.execute_async(
+            {'1': {'class_type': 'EmptyLatentImage'}, '2': {'class_type': 'SaveImage'}},
+            'prompt-total', {'client_id': None}, []))
+        snapshot = server._comfy_kicker_ledger.snapshot(0)
+        entry = next(e for e in snapshot['entries'] if e['prompt_id'] == 'prompt-total')
+        self.assertEqual(entry['nodes_total'], 2)
+
     def test_monitor_failure_does_not_break_execution(self):
         module, PromptExecutor, server = self._load('v048boom', '0.48')
 
